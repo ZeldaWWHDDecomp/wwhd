@@ -833,18 +833,20 @@ def _spec_siblings(srcpath):
         # assigned empty before the walk, a concurrent first-wave mutant saw no siblings, its exported statics stayed
         # `static`, and it failed to link - classed broken, not run)
         if _SPEC_SRCS is None:
+            from specfile import longpath  # (Windows: the deepest unit files exceed MAX_PATH below a deep folder)
             found = []
-            ud = os.path.join(HERE, "units")
+            ud = longpath(os.path.join(HERE, "units"))
             for dp, ds, fs in os.walk(ud):
                 if dp == ud and "_diag" in ds:  # diagnosis-only specs must not change the linkage of a credited spec's glue
                     ds.remove("_diag")
                 for f in fs:
                     if f.endswith(".txt"):
                         srcs = set()
-                        for line in open(os.path.join(dp, f), errors="replace"):
-                            w = line.split("#")[0].split()
-                            if w and w[0] == "src":
-                                srcs |= {x if x.startswith(("wwhd_src/", "build/")) else "wwhd_src/" + x for x in w[1:]}  # (build/: generated copies, e.g. t60conv wnc_)
+                        with open(os.path.join(dp, f), errors="replace") as fh:
+                            for line in fh:
+                                w = line.split("#")[0].split()
+                                if w and w[0] == "src":
+                                    srcs |= {x if x.startswith(("wwhd_src/", "build/")) else "wwhd_src/" + x for x in w[1:]}  # (build/: generated copies, e.g. t60conv wnc_)
                         found.append(srcs)
             _SPEC_SRCS = found
     rel = os.path.relpath(os.path.join(ROOT, srcpath), ROOT) if not srcpath.startswith("wwhd_src/") else srcpath

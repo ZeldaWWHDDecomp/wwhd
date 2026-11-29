@@ -337,7 +337,9 @@ def compile_sites(rel, scratch):
     text = glued_text(rel)
     key = hashlib.sha1((rel + "\0" + text).encode()).hexdigest()[:20]
     path = os.path.join(scratch, key + "_" + os.path.basename(rel))
-    with open(path, "w") as fh:
+    # (longpath: on Windows the scratch copy can exceed MAX_PATH below a deep folder; the compiler reads it through
+    # LLVM, which widens long paths itself)
+    with open(specfile.longpath(path), "w") as fh:
         fh.write(text)
     cmd = ["clang++"] + compile_flags() + ["-iquote", os.path.join(ROOT, os.path.dirname(rel)), path]
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
@@ -354,7 +356,7 @@ def compile_sites(rel, scratch):
         if m and last is not None and m.group(1) == path and last[6] is None:
             last[6] = (rel, int(m.group(2)))
     errs = "\n".join(ln for ln in r.stderr.splitlines() if ": error:" in ln)
-    os.remove(path)
+    os.remove(specfile.longpath(path))
     lines = text.split("\n")
     htexts = {}
     for st in sites:
