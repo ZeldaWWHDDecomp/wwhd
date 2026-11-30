@@ -11,14 +11,53 @@ Cases: pinned entry later in the list than two clashing unpinned ones; same-file
 register one text at different addresses); real same-file ambiguity (fatal); real cross-file ambiguity
 from a function of neither file (fatal); a string no file registers (fatal); the per-call-site cache
 (keyed by the running function, a host buffer reused with other text); EntryScope restores the
-caller's running function after a nested entry.
+caller's running function after a nested entry; the lookup's per-thread table stays out of static TLS
+(the test program's thread-local data is measured: ELF PT_TLS, Mach-O __thread_data + __thread_bss).
 `--bench`: also time the lookup (old scan, new scan, cached) on a registry of the largest port unit's size.
 Exit 0 when every case passes.
 """
 import os
+import struct
 import subprocess
 import sys
 import tempfile
+
+# The port links each game unit's copy of gabi.h's inline functions separately (hidden symbols made local by `ld -r`),
+# so every byte of thread-local data they define is paid once per unit (~1100 units use strings), and glibc carves
+# the program's static TLS out of every thread's stack: an 8 KiB thread-local table here was ~9 MB of TLS in the
+# Linux decomp version, and threads started with the default stack size crashed at once (ZeldaWWHDRecomp#178).
+# This program (one unit) has gabi's few thread-local words; a table in TLS would be kilobytes.
+TLS_LIMIT = 512
+
+
+def static_tls_size(path):
+    """the program's static thread-local data in bytes (ELF: PT_TLS p_memsz; Mach-O: __thread_data + __thread_bss),
+    None for other formats"""
+    data = open(path, "rb").read()
+    if data[:4] == b"\x7fELF" and data[4] == 2:
+        e = "<" if data[5] == 1 else ">"
+        phoff, = struct.unpack_from(e + "Q", data, 0x20)
+        phentsize, phnum = struct.unpack_from(e + "HH", data, 0x36)
+        for i in range(phnum):
+            p_type, _, _, _, _, _, p_memsz, _ = struct.unpack_from(e + "IIQQQQQQ", data, phoff + i * phentsize)
+            if p_type == 7:  # PT_TLS
+                return p_memsz
+        return 0
+    if data[:4] == b"\xcf\xfa\xed\xfe":  # MH_MAGIC_64 (little-endian)
+        ncmds, = struct.unpack_from("<I", data, 16)
+        off, total = 32, 0
+        for _ in range(ncmds):
+            cmd, size = struct.unpack_from("<II", data, off)
+            if cmd == 0x19:  # LC_SEGMENT_64
+                nsects, = struct.unpack_from("<I", data, off + 64)
+                for j in range(nsects):
+                    sect = off + 72 + 80 * j
+                    name = data[sect:sect + 16].rstrip(b"\0")
+                    if name in (b"__thread_data", b"__thread_bss"):
+                        total += struct.unpack_from("<Q", data, sect + 40)[0]
+            off += size
+        return total
+    return None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -159,6 +198,13 @@ def main():
             r = subprocess.run([exe, mode], capture_output=True, text=True)
             ok = r.returncode != 0 and msg in r.stdout
             print("%-22s %s" % (mode, "stops: " + r.stdout.strip() if ok else "FAIL (rc %d, %r)" % (r.returncode, r.stdout)))
+            bad += not ok
+        tls = static_tls_size(exe)
+        if tls is None:
+            print("static TLS             not measured (neither ELF nor Mach-O)")
+        else:
+            ok = tls <= TLS_LIMIT
+            print("static TLS             %d bytes%s" % (tls, "" if ok else " FAIL (limit %d: a per-thread table in TLS?)" % TLS_LIMIT))
             bad += not ok
     print("gabi_strlookup_test: %s" % ("FAIL" if bad else "ok"))
     return 1 if bad else 0

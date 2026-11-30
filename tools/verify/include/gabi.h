@@ -828,21 +828,42 @@ inline const GuestStr* guest_str_scan(const char* s, u32 cur) {
 }
 /* The scan reads the whole list, so results are cached per (literal, running function): a small
  * direct-mapped table per thread, checked against the found registration's text (the pointer alone could
- * be a reused host buffer) and the registry generation. */
+ * be a reused host buffer) and the registry generation.
+ * The table is on the heap (allocated on the thread's first lookup, freed when the thread exits), with only
+ * its pointer thread-local: the port's game units each keep their own copy of these inline functions (hidden,
+ * made local by `ld -r`), so a 256-entry thread-local array was 8 KiB of static TLS per unit, ~9 MB for the
+ * ~1100 units that use strings. glibc carves the executable's static TLS out of every thread's stack, so a
+ * thread started with the default stack size (Mesa's, SDL's, ...) had almost none left and crashed on its
+ * first larger frame (ZeldaWWHDRecomp#178: Steam Deck, RADV). One table serves guest_str and
+ * guest_str_text (same entries: guest_str_scan's answer for (s, cur, generation)). */
 struct GuestStrCacheEntry {
     const char* s;
     const char* text;
     u32 cur, gen, addr;
 };
-[[gnu::noinline]] inline u32 guest_str(const char* s) { /* one call per use, not a copy per call site */
-    static thread_local GuestStrCacheEntry cache[256];
-    u32 cur = current_function();
+struct GuestStrCache {
+    static constexpr unsigned kEntries = 256;
+    GuestStrCacheEntry* e = nullptr;
+    ~GuestStrCache() {
+        std::free(e);
+        e = nullptr; /* a lookup from a later thread-exit destructor allocates again (and leaks that one table) */
+    }
+};
+[[gnu::noinline]] inline const GuestStrCacheEntry& guest_str_lookup(const char* s, u32 cur) {
+    static thread_local GuestStrCache cache;
+    if (__builtin_expect(!cache.e, 0)) {
+        cache.e = static_cast<GuestStrCacheEntry*>(std::calloc(GuestStrCache::kEntries, sizeof(GuestStrCacheEntry)));
+        if (!cache.e) glue_fatal("out of memory (guest string cache)", s);
+    }
     uintptr_t h = ((uintptr_t)s >> 3) ^ ((uintptr_t)s >> 11) ^ (cur * 0x9E3779B1u);
-    GuestStrCacheEntry& e = cache[(h ^ (h >> 8)) & 255];
-    if (e.s == s && e.cur == cur && e.gen == GuestStr::generation && e.text && !strcmp(e.text, s)) return e.addr;
+    GuestStrCacheEntry& e = cache.e[(h ^ (h >> 8)) & (GuestStrCache::kEntries - 1)];
+    if (e.s == s && e.cur == cur && e.gen == GuestStr::generation && e.text && !strcmp(e.text, s)) return e;
     const GuestStr* g = guest_str_scan(s, cur);
     e = GuestStrCacheEntry{s, g->text, cur, GuestStr::generation, g->addr};
-    return g->addr;
+    return e;
+}
+[[gnu::noinline]] inline u32 guest_str(const char* s) { /* one call per use, not a copy per call site */
+    return guest_str_lookup(s, current_function()).addr;
 }
 inline u32 guest_addr(const char* s) { return is_guest(s) ? ea(s) : guest_str(s); }
 #ifdef GABI_FAST_STR
@@ -878,17 +899,9 @@ struct StrSite {
 };
 /* guest_str's answer and its registration's text (the lookup guest_str makes, own cache) */
 [[gnu::noinline]] inline u32 guest_str_text(const char* s, u32 cur, const char** text) {
-    static thread_local GuestStrCacheEntry cache[256];
-    uintptr_t h = ((uintptr_t)s >> 3) ^ ((uintptr_t)s >> 11) ^ (cur * 0x9E3779B1u);
-    GuestStrCacheEntry& e = cache[(h ^ (h >> 8)) & 255];
-    if (e.s == s && e.cur == cur && e.gen == GuestStr::generation && e.text && !strcmp(e.text, s)) {
-        *text = e.text;
-        return e.addr;
-    }
-    const GuestStr* g = guest_str_scan(s, cur);
-    e = GuestStrCacheEntry{s, g->text, cur, GuestStr::generation, g->addr};
-    *text = g->text;
-    return g->addr;
+    const GuestStrCacheEntry& e = guest_str_lookup(s, cur); /* guest_str's table */
+    *text = e.text;
+    return e.addr;
 }
 [[gnu::noinline, gnu::cold]] inline u32 guest_str_site_miss(StrSite& c, const char* s, u32 cur, u32 gen) {
     if (!__atomic_load_n(&g_decomp_fast_str, __ATOMIC_RELAXED)) return (guest_str)(s);
