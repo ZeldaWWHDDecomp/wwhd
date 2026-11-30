@@ -1521,13 +1521,39 @@ template <class R, size_t... I, size_t... J>
         return native_result<R>(((CR(*)(native_u32_t<I>..., native_f64_t<J>...))fn)(p.r[I]..., p.f[J]...));
     }
 }
+/* sub-shape entries (GABI_PTR_SUB, lcall_sub_shape below): a native entry that takes fewer registers than the call
+ * passes is called with the call's arguments, integers first, then floats (ptr_invoke). Where the host ABI gives
+ * integers and floats separate register sequences (SysV x86-64, AAPCS64, Windows on ARM64) the entry reads its own
+ * leading integer and float registers, whatever the call passes after them. Windows x86-64 (MS x64) gives every
+ * argument a POSITIONAL slot instead (the first four: RCX / XMM0, RDX / XMM1, R8 / XMM2, R9 / XMM3, then the stack),
+ * so the entry reads the call's arguments only when its parameter list is a prefix of the call's: the same integer
+ * count (fewer floats), or no float at all (fewer integers). Otherwise each float lands one slot off: the call
+ * clampFrame(value, start, end) through bindAnimation's call_ptr<f32>(policy, receiver, frame, start, end) read
+ * value = XMM0 (0 in practice), start = frame, end = start and returned the start frame (0) for every frame, so
+ * every non-looping animation of Link (roll, ledge climb, ladder) and of any model animated through that call held
+ * its first frame on Windows (wrapFrame(0, frame, start) happens to return the frame: looping ones played).
+ * GABI_POSITIONAL_ARGS
+ * (tests: -DGABI_POSITIONAL_ARGS=1) defaults to the Windows x86-64 targets. */
+#ifndef GABI_POSITIONAL_ARGS
+#if defined(_WIN64) && (defined(__x86_64__) || defined(_M_X64))
+#define GABI_POSITIONAL_ARGS 1
+#else
+#define GABI_POSITIONAL_ARGS 0
+#endif
+#endif
+/* an entry taking ni_take integer and nf_take float registers reads a call that passes ni_pass integers (at least
+ * ni_take) and at least nf_take floats exactly as the guest call does */
+constexpr bool sub_shape_abi_ok(u32 ni_take, u32 nf_take, u32 ni_pass) {
+    return !GABI_POSITIONAL_ARGS || ni_take == ni_pass || nf_take == 0;
+}
 /* may a call of shape R(A...) through a pointer take the native entry with signature SIG: the same registers (and the
  * same result kind, or a void call); with GABI_PTR_SUB also an entry that takes fewer integer or float registers */
 #ifdef GABI_PTR_SUB
 /* GABI_PTR_SUB (the port's WWHD_DECOMP_FAST_PTR_SUB): a call that passes MORE registers than the target's definition
  * takes (executeJob's tail_ptr(mExecute, job, context) to RenderDelegateEntries::dispatch(node)), as lcall_sub_shape
- * allows for lcall. The entry takes the leading integer and float registers (separate register files in both host
- * ABIs). A register-exact target reads nothing else (the decl table: its original reads only the registers its
+ * allows for lcall. The entry takes the leading integer and float registers (separate register files in the SysV and
+ * AAPCS64 ABIs; Windows x86-64: only prefix shapes, sub_shape_abi_ok). A register-exact target reads nothing else
+ * (the decl table: its original reads only the registers its
  * definition takes). A target that is not (bit 14) may read the others through the guest registers (an indirect call
  * of its own that reads an entry register it does not pass, decl_lint's "held" case): ptr_sub_regs puts every argument
  * into the guest registers first, as ArgPack does on the guest call, so they hold what the guest call gives them.
@@ -1538,6 +1564,7 @@ template <class R, class... A> [[gnu::always_inline]] inline bool ptr_sig_ok(u32
     if ((sig & mask) == ptr_call_sig<R, A...>()) return true;
     constexpr u32 nf = (u32)ptr_nf<A...>(), nI = (u32)sizeof...(A) - nf;
     if (!g_decomp_ptr_sub || !(sig & 0x8000u) || (sig & 15u) > nI || ((sig >> 4) & 15u) > nf) return false;
+    if (!sub_shape_abi_ok(sig & 15u, (sig >> 4) & 15u, nI)) return false; /* (Windows x86-64: see above) */
     if constexpr (std::is_void_v<R>) return true;
     else return ((sig >> 8) & 3u) == native_rk<R>();
 }
@@ -1818,11 +1845,13 @@ template <class Tag, class R = void, class... A> [[gnu::always_inline]] inline R
 /* fast mode, lcall: a callee whose definition takes FEWER registers than the call passes (an ext line that declares
  * more parameters than the decompiled definition reads, e.g. bindTextureSampler: defined (sampler, locations), declared
  * (sampler, locations, s32, u32) by its callers). Its bit-14 entry is called with the caller's arguments: the callee
- * reads its own leading integer and float registers (separate register files in both host ABIs), as the original reads
- * only r3/r4 there; the result kind must match unless the call is void. */
+ * reads its own leading integer and float registers (separate register files in the SysV and AAPCS64 ABIs; Windows
+ * x86-64: only prefix shapes, sub_shape_abi_ok), as the original reads only r3/r4 there; the result kind must match
+ * unless the call is void. */
 template <class R, class... A> [[gnu::always_inline]] inline bool lcall_sub_shape(u32 sg) {
     constexpr u32 nf = (u32)ptr_nf<A...>(), nI = (u32)sizeof...(A) - nf;
     if ((sg & 0xC000u) != 0xC000u || (sg & 15u) > nI || ((sg >> 4) & 15u) > nf) return false;
+    if (!sub_shape_abi_ok(sg & 15u, (sg >> 4) & 15u, nI)) return false; /* (Windows x86-64: sub_shape_abi_ok) */
     if constexpr (std::is_void_v<R>) return true;
     else return ((sg >> 8) & 3u) == native_rk<R>();
 }
