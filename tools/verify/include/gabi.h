@@ -750,9 +750,19 @@ struct gfn {
  * object near the top of the 32-bit space lies just past 4 GB) and member addresses of a NULL guest
  * object (host addresses below 4 GB: __PAGEZERO on macOS arm64, never host data). ea() wraps both
  * (d_a_npc_pf1 _delete with this == NULL reads mArcName at 0x7E6).
- * Host string literals live in the host image, above both. */
+ * Host string literals and functions live in the host image, above both. On ELF the image can lie below 4 GB:
+ * a non-PIE executable (zig's default, the port's Linux decomp build: linked at 16 MB) has its code, data and
+ * brk heap there, so the NULL-object range ends at the image's ELF header (__ehdr_start, defined by every ELF
+ * linker; nothing host is mapped below it). Without that bound a decompiled function passed by name became its
+ * host address cut to 32 bits instead of its guest address (#178: __construct_array called 05760CB0). */
+#ifdef __ELF__
+extern "C" __attribute__((visibility("hidden"))) const char __ehdr_start[];
+inline bool null_based(uintptr_t a) { return a < 0x100000000ull && a < (uintptr_t)__ehdr_start; }
+#else
+inline bool null_based(uintptr_t a) { return a < 0x100000000ull; }
+#endif
 inline bool is_guest(const void* p) {
-    return (uintptr_t)p < 0x100000000ull || (uintptr_t)p - (uintptr_t)PPC_MEM_BASE < 0x100100000ull;
+    return null_based((uintptr_t)p) || (uintptr_t)p - (uintptr_t)PPC_MEM_BASE < 0x100100000ull;
 }
 /* The functions of one glued source file (autoglue registers one per file with `str` lines): it lets
  * guest_str prefer the strings of the file whose function is running. Several sources can form one
