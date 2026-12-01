@@ -123,7 +123,7 @@ void agl::CascadeShadow::initializeUnits(const be<s32>* requestedCount, sead::Re
         // One integer vararg is supplied; the remaining saved registers are not format inputs.
         auto* formatted = gabi::call_ptr<CascadeFormattedLabel*>(
             gabi::guest_fn(reinterpret_cast<const void*>(&CascadeFormattedLabel::createFormatted)),
-            label.get(), reinterpret_cast<const char*>(gabi::guest_str("shadow_unit_%d")), (u32)index);
+            label.get(), "shadow_unit_%d", (u32)index);
         mRoot.mTree.appendValue(reinterpret_cast<parameter_tree::Value*>(unit),
             reinterpret_cast<sead::SafeText*>(formatted));
     }

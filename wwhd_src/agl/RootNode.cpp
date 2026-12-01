@@ -119,7 +119,7 @@ void RootNode::setNodeMeta(void* node, const SafeText* meta) {
     gabi::cpu->cr[6] = 0;
     // the meta text and the root name are the only arguments; the other saved registers are not format inputs
     gabi::call_ptr<RootFormatText*>(gabi::guest_fn(reinterpret_cast<const void*>(&RootFormatText::createFormatted)),
-        text.get(), reinterpret_cast<const char*>(gabi::guest_str("%s%s")), metaText, (be<u8>*)root->mName.mText);
+        text.get(), "%s%s", metaText, (be<u8>*)root->mName.mText);
 }
 
 /* 02785D54 */
