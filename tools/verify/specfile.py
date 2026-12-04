@@ -111,7 +111,7 @@ def expanded_lines(path, _stack=None, _funcs=None):
     if not os.path.exists(longpath(path)):
         raise SystemExit("spec include not found: %s" % path)
     out = []
-    with open(longpath(path)) as fh:
+    with open(longpath(path), encoding="utf-8") as fh:
         lines = fh.readlines()
     for line in lines:
         f = line.split("#")[0].split()
@@ -132,7 +132,7 @@ def expanded_lines(path, _stack=None, _funcs=None):
 
 
 def has_include(path):
-    with open(longpath(path)) as fh:
+    with open(longpath(path), encoding="utf-8") as fh:
         for line in fh:
             f = line.split("#")[0].split()
             if f and f[0] == "include":
@@ -151,9 +151,9 @@ def spec_path(unit, root, out_dir=None):
     data = "".join(expanded_lines(src))
     old = None
     if os.path.exists(longpath(out)):
-        with open(longpath(out)) as fh:
+        with open(longpath(out), encoding="utf-8") as fh:
             old = fh.read()
     if old != data:
-        with open(longpath(out), "w") as fh:
+        with open(longpath(out), "w", encoding="utf-8") as fh:
             fh.write(data)
     return out
