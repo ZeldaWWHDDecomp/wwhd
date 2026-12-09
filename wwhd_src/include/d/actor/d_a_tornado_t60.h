@@ -37,3 +37,29 @@
  * Not in kT60Converted: the profile is added after the paired runs. */
 #pragma once
 #include "d/t60conv.h"
+
+/* true 90 (2026-12-08): the texture frames (+1 a frame, wrapped at the animation's end) from the frame's start value
+ * by the step's share k / N of the frame in one add, so the tick30 step of a frame begun on its first step is the
+ * original's one add (and wrap) from the frame start, bit-exact at every N; N adds of 1/3 are not (the N-step spec at
+ * N 3: 0.250001907 for 0.25). A value written by anything else between the steps restarts the frame from it. */
+namespace tornado_t60 {
+struct Frame {
+    u32 ea = 0, tag = 0, startBits = 0, lastBits = 0, k0 = 0;
+};
+static Frame s_frame[2];
+static inline u32 fbits(f32 v) { u32 u; __builtin_memcpy(&u, &v, 4); return u; }
+static inline f32 bitsf(u32 u) { f32 v; __builtin_memcpy(&v, &u, 4); return v; }
+static inline void frameAdvance(be<f32>* p, f32 max, int slot) {
+    Frame& c = s_frame[slot & 1];
+    const u32 ea = gabi::ea(p), tag = t60c::frameTag(), k = t60::step();
+    const f32 cur = *p;
+    if (c.ea != ea || c.tag != tag || t60::first_step() || fbits(cur) != c.lastBits)
+        c.ea = ea, c.tag = tag, c.startBits = fbits(cur), c.k0 = k - 1;
+    const f32 share = (k >= t60::steps() && c.k0 == 0) ? 1.0f : (f32)(k - c.k0) * t60::dt();
+    f32 f = bitsf(c.startBits) + share;
+    if (!(f < max))
+        f = f - max;
+    *p = f;
+    c.lastBits = fbits(f);
+}
+}  // namespace tornado_t60
