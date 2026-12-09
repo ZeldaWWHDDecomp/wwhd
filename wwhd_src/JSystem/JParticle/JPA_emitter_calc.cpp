@@ -3,6 +3,11 @@
 #include "JSystem/JParticle/JPA_emitter_t60.h"
 #include <climits>
 #include <cstring>
+// a count in step lengths: on the 1/N grid where it applies (true60.h t60_grid_add, true 90), else the add as before
+static inline f32 jpa_add_dt(f32 v) {
+    f32 g;
+    return t60_grid_add(v, t60::dt(), &g) ? g : v + t60::dt();
+}
 namespace jpa_emitter_calc {
 static JPAEmitterInfo emtrInfo;
 static char assertFile[1] = {};
@@ -57,7 +62,7 @@ bool jpa_emitter_calc::JPABaseEmitter::doStartFrameProcess() {
     if (!(time < (f32)(s16)mStartFrame))
         return true;
     if (!((u32)mFlags & JPAEmtrStts_StopCalc)) {
-        f32 next = time + t60::dt(); // true60: the start delay counts in step lengths
+        f32 next = jpa_add_dt(time); // true60: the start delay counts in step lengths (on the 1/N grid: true 90)
         mTime = next < 0.0f ? 0.0f : next;
     }
     return false;
@@ -132,7 +137,7 @@ void jpa_emitter_calc::JPABaseEmitter::calc() {
         jpa_t60::follow_step<JPABaseEmitter, EmitterCallback>(this, true);
     JPACalcParticle(this);
     JPACalcChild(this);
-    f32 tick = (f32)mTick + t60::dt(); // true60: the emitter age advances by the step length
+    f32 tick = jpa_add_dt((f32)mTick); // true60: the emitter age advances by the step length (on the 1/N grid: true 90)
     mTick = tick < 0.0f ? 0.0f : tick;
 }
 /* 0282167C */
@@ -176,7 +181,7 @@ void jpa_emitter_calc::JPABaseEmitter::calcCreatePtcls() {
     // true60 (-10, JPA_emitter_t60.h): the earlier steps of a frame only advance the rate-step timer; the
     // frame's emission and crossing happen on its tick30 step, after the frame's emitter callbacks (the 30 Hz order)
     if (!jpa_t60::frame_count()) {
-        mRateStepTimer = (f32)mRateStepTimer + t60::dt();
+        mRateStepTimer = jpa_add_dt((f32)mRateStepTimer);
         return;
     }
     if ((u32)mFlags & JPAEmtrStts_RateStepEmit) {
@@ -210,7 +215,7 @@ void jpa_emitter_calc::JPABaseEmitter::calcCreatePtcls() {
     f32 limit = (f32)((u8)mRateStep + 1);
     // true60 (JPA_emitter_t60.h): the rate-step timer advances by the step length; the emission flag is set on
     // the step that crosses the limit, so a frame's emission (count, the emitter RNG's draws) is the 30 Hz frame's
-    f32 timer = (f32)mRateStepTimer + t60::dt();
+    f32 timer = jpa_add_dt((f32)mRateStepTimer);
     mRateStepTimer = timer;
     if (!(timer < limit)) {
         mRateStepTimer = timer - limit;

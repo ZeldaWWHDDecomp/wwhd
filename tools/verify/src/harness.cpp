@@ -8973,9 +8973,9 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "-spec") && i + 1 < argc) load_specs(argv[++i]);
         else if (!strcmp(argv[i], "-v")) g_verbose = ++verbose;
         else if (!strcmp(argv[i], "-noclobber")) V.clobber = false;
-        else if (!strcmp(argv[i], "-t60steps") && i + 1 < argc) { /* N-step spec: N steps at dt 1/N against one step (N 2, 4 or 8) */
+        else if (!strcmp(argv[i], "-t60steps") && i + 1 < argc) { /* N-step spec: N steps at dt 1/N against one step (N 2..8; 3: true 90) */
             g_t60_steps = atoi(argv[++i]);
-            if (g_t60_steps != 2 && g_t60_steps != 4 && g_t60_steps != 8) { fprintf(stderr, "invalid -t60steps (2, 4 or 8)\n"); return 2; }
+            if (g_t60_steps < 2 || g_t60_steps > 8) { fprintf(stderr, "invalid -t60steps (2..8)\n"); return 2; }
         }
         else if (!strcmp(argv[i], "-strictnan")) g_strict_nan = true;
         else if (!strcmp(argv[i], "-nulltrap")) g_nulltrap = g_nulltrap_cli = true;

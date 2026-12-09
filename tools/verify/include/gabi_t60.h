@@ -4,7 +4,7 @@
  *
  *   t60::dt      g_dt: step length in Wii U frames, 1/N with N = steps (1 = the original 30 Hz step)
  *   t60::tick30  g_tick30: 1 on the step that ends a 30 Hz frame (always 1 at N = 1)
- *   t60::steps   N: steps per 30 Hz frame (1, 2, 4 or 8)
+ *   t60::steps   N: steps per 30 Hz frame (1, 2, 3, 4 or 8; 3: true 90)
  *   t60::first_step  the first step of a 30 Hz frame (always 1 at N = 1): the frame's one input read happens on it,
  *                  so every step of the frame sees the frame's input
  *   t60::step    the step's index within its 30 Hz frame, 1..N (N on the tick30 step; always 1 at N = 1): k / N of

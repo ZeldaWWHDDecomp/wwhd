@@ -24,6 +24,31 @@
 /* 1/N: what a converted context sets g_dt to */
 inline float t60_step_dt() { return 1.0f / (float)t60::steps(); }
 
+/* A value that counts frames in step lengths (an age, a timer, a delay: `v += dt` per step), true 90 (2026-12-08): at N 2
+ * and 4 the step length 1/N is exact in float, so N adds of it end the frame exactly where the 30 Hz frame's one add
+ * does; at N 3 (1/3 = 0.33333334f) three adds end an ulp off (2.0 after one step, 1.9999999 after three: an emitter's age,
+ * the JPA N-step spec at N 3). Counted on the grid of 1/N instead: a value on that grid goes to the next grid point
+ * (m / N, computed exactly and rounded once), so N steps land on the whole frame bit-exact; a value off the grid (an
+ * odd start), a value that isn't finite and dt 1 add as before. At N 2 and 4 every result equals the plain float add (the grid points are exact and
+ * the sum of a float and an exact 1/N rounds once either way), so those runs are unchanged. */
+/* the grid add when it applies: N > 1 at dt 1/N and v a grid point itself (v == (float)(k / N) for a whole k: what this
+ * add and whole frames leave); false: the caller adds as it always did (its own float add, gabi::fadds_ppc where the
+ * original used it). A value off the grid (an odd start, a generated input) keeps the plain add, so the N steps of it
+ * still equal the one step of dt 1 as before. */
+inline bool t60_grid_add(float v, float dt, float* out) {
+    const uint32_t n = t60::steps();
+    if (dt == 1.0f || n <= 1 || dt != 1.0f / (float)n || !__builtin_isfinite(v)) return false;
+    const double k = __builtin_nearbyint((double)v * (double)n);
+    if ((float)(k / (double)n) != v) return false;
+    *out = (float)((k + 1.0) / (double)n);
+    return true;
+}
+inline float t60_add_dt(float v, float dt) {
+    float g;
+    return t60_grid_add(v, dt, &g) ? g : v + dt;
+}
+inline float t60_add_dt(float v) { return t60_add_dt(v, t60::dt()); }
+
 /* (the 60 Hz counter rule): the step counter for converted code. g_Counter.mCounter0 stays the 30 Hz frame counter (its phase
  * masks are 30 Hz decisions everywhere; cCt_Counter runs on tick30 only). This one advances by one per logic step,
  * after the step's process executes (fapGm_Execute), so at N steps per frame it advances N per 30 Hz frame and equals

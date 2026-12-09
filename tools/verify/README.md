@@ -80,7 +80,7 @@ and `t60::steps()` (N = 1, 2, 4 or 8). The dt = 1 path must be the original (rul
   decomp build, whose runtime sets them per step); 0 makes dt / tick30 / N the constants 1 (a decomp build without the
   true60 runtime; no symbols needed). `verify.py UNIT -t60fixed` builds the unit with `-DGABI_T60=0` (own objects in
   `<unit dir>/t60fixed`); its rows must equal the default build's.
-- **N-step spec, `-t60steps N`** (N 2, 4 or 8). After an input's normal comparison passed, the candidate runs N times in a row at
+- **N-step spec, `-t60steps N`** (N 2 to 8; N 3 is true 90, where 1/3 is not exact in float: a count in step lengths uses true60.h t60_grid_add). After an input's normal comparison passed, the candidate runs N times in a row at
   dt = 1/N (tick30 on the last step, `first_step` on the first: the frame's input read, 2026-11-15) from the input's post-setup state, each step starting from the memory the previous
   steps left (their net writes are installed after the setups), and once at dt = 1; both with clobbering off and the same
   mock answers per step. The N-step net effect is compared with the one-step net effect: bytes exact, except fields with

@@ -155,7 +155,7 @@ s32 J3DFrameCtrl::checkPass(f32 pass_frame) {
  * one add of the original frame (A: 10 frames x 0.9 reach 9.0 exactly, B: 20 x 0.45 = 8.999998), so an end test on the
  * accumulated frame (GRAB_UP's stop at end 9: A frame 226, B a frame late) answered differently. Form: a frame control
  * that plays from the frame's first step on, with the same rate and nothing else writing its frame between the steps,
- * shows frameStart + rate x (k x dt) on step k (k = 1 .. N; N x dt = 1 exactly for N a power of two, so the last step is
+ * shows frameStart + rate x (k x dt) on step k (k = 1 .. N; the last step takes the share 1 itself, so it is
  * frameStart + rate, bit-equal to A's add). A frame or rate changed in between (setFrame, a new animation, a stop or a
  * bounce of the switch below), a second play in one step, a play first reached on a later step, or a slot taken by
  * another control: that play restarts the form from its current value (the per-step add for that step). The boundary
@@ -194,7 +194,9 @@ static inline f32 advance(uint32_t ea, f32 frame, f32 rate) {
     }
     L.lastStep = now;
     const f32 k = (f32)(now - L.firstStep + 1);
-    return flt(L.start) + rate * (k * t60::dt());
+    // (the frame's whole share on its last step: N x dt rounds to 1 for N 2, 3 and 4, but the last step says so itself)
+    const f32 share = k >= (f32)t60::steps() ? 1.0f : k * t60::dt();
+    return flt(L.start) + rate * share;
 }
 /* after the boundary logic: the frame this play left */
 static inline void note(uint32_t ea, f32 frame, f32 rate) {
