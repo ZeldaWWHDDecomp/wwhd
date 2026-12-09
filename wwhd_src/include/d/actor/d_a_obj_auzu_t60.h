@@ -17,3 +17,36 @@
  * Not in kT60Converted: the profile is added after the paired runs. */
 #pragma once
 #include "d/t60conv.h"
+
+/* true 90 (2026-12-08): the scale's chase (cLib_chaseF by 0.02 a frame) from the frame's start value, by the frame's
+ * share k / N of its step in one chase, not N chases of step / N: their rounded sum is not the frame's one step at N 3
+ * (0.0066666668 three times: the N-step spec at N 3, mScaleAnimFactor an ulp off). The tick30 step of a frame begun on
+ * its first step chases by the whole step: the original's one chase from the frame start, bit-exact at every N. A value
+ * written by anything else between the steps restarts the frame's chase from it. dt 1: the original call. */
+namespace auzu_t60 {
+struct Chase {
+    u32 ea = 0, tag = 0, startBits = 0, lastBits = 0, k0 = 0;
+};
+static Chase s_chase[8];
+static inline u32 fbits(f32 v) { u32 u; __builtin_memcpy(&u, &v, 4); return u; }
+static inline f32 bitsf(u32 u) { f32 v; __builtin_memcpy(&v, &u, 4); return v; }
+static inline BOOL chaseF(be<f32>* p, f32 target, f32 step) {
+    if (!t60c::on())
+        return cLib_chaseF(p, target, step);
+    const u32 ea = gabi::ea(p), tag = t60c::frameTag(), k = t60::step();
+    Chase* c = &s_chase[(ea >> 2) & 7];
+    const f32 cur = *p;
+    if (c->ea != ea || c->tag != tag || t60::first_step() || fbits(cur) != c->lastBits) {
+        c->ea = ea, c->tag = tag, c->startBits = fbits(cur), c->k0 = k - 1;
+    }
+    const f32 share = (k >= t60::steps() && c->k0 == 0) ? 1.0f : (f32)(k - c->k0) * t60::dt();
+    be<f32> v;
+    v = bitsf(c->startBits);
+    const float previous = t60_set_dt(1.0f);
+    const BOOL arrived = cLib_chaseF(&v, target, step * share);
+    t60_set_dt(previous);
+    *p = (f32)v;
+    c->lastBits = fbits((f32)v);
+    return arrived;
+}
+}  // namespace auzu_t60

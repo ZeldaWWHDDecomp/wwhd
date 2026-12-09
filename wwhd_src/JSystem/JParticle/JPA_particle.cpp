@@ -3,6 +3,12 @@
 #include "JSystem/JParticle/JPA_particle_t60.h"
 #include <climits>
 #include <cstring>
+// a particle's age plus the step length: the original add at dt 1; in steps, on the 1/N grid (true60.h t60_add_dt: N steps
+// end the frame where the 30 Hz frame's one add does, also at N 3)
+static inline f32 jpa_age_add(f32 age) {
+    f32 g;
+    return t60_grid_add(age, t60::dt(), &g) ? g : gabi::fadds_ppc(age, t60::dt());
+}
 
 static JPAEmitterInfo emtrInfo;
 static JPAFieldWorkspace fieldWork;
@@ -31,10 +37,10 @@ static void calcParticles(JPABaseEmitter* emitter, bool children) {
             // One deleted on an earlier step of this frame (delay 3, deleteParticle) keeps aging over the
             // frame's remaining steps: its frame-end age is the 30 Hz frame's.
             if (delay == 3)
-                p->mCurFrame = gabi::fadds_ppc(p->mCurFrame, t60::dt());
+                p->mCurFrame = jpa_age_add(p->mCurFrame);
         } else if (delay) {
             if (delay == 3 && !jpa_t60p::full())  // (deleted on an earlier step of this frame: its tick30 age)
-                p->mCurFrame = gabi::fadds_ppc(p->mCurFrame, t60::dt());
+                p->mCurFrame = jpa_age_add(p->mCurFrame);
             p->mDeletionDelay = --delay;
             if (!delay)
                 emitter->releaseParticle(p, list);
@@ -292,7 +298,7 @@ void JPABaseParticle::initChild(JPABaseParticle* parent) {
 void JPABaseParticle::incFrame() {
     // true60 (JPA_particle_t60.h): the age advances by the step length; a negative age clamps on the frame's
     // tick30 step (the frame-end age is the 30 Hz frame's)
-    f32 age = gabi::fadds_ppc(mCurFrame, t60::dt());
+    f32 age = jpa_age_add(mCurFrame);
     if (age < 0.0f && jpa_t60p::frame_count())
         age = 0.0f;
     f32 lifetime = mLifeTime;

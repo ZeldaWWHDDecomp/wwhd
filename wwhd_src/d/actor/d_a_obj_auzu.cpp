@@ -205,7 +205,7 @@ bool Act_c::_execute() {
         if (!fopAcM_isSwitch(this, sw))
             target = 1.0f;
     }
-    cLib_chaseF(&mScaleAnimFactor, target, 0.019999999552965164f);
+    auzu_t60::chaseF(&mScaleAnimFactor, target, 0.019999999552965164f); /* true 90: from the frame start (d_a_obj_auzu_t60.h) */
     s8 soundParam = (s8)gabi::ftoi((f32)mScaleAnimFactor * 100.0f);
     s32 reverb = dComIfGp_getReverb(current.roomNo);
     if (t60c::end()) mDoAud_seStart(0x1068, &eyePos, soundParam, reverb); /* true60 (t60conv): a per-frame start, once per 30 Hz frame */

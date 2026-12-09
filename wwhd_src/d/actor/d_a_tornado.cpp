@@ -112,17 +112,22 @@ BOOL daTornado_c::execute() {
     }
 
     mBck.play();
-    f32 f = mBtkFrame + t60c::step(1.0f);
-    mBtkFrame = f;
-    if (!(f < (f32)btkAnm()->getFrameMax())) {
-        f32 max = (f32)btkAnm()->getFrameMax();
-        mBtkFrame = mBtkFrame - max;
-    }
-    f = mBtkUnderFrame + t60c::step(1.0f);
-    mBtkUnderFrame = f;
-    if (!(f < (f32)btkUnderAnm()->getFrameMax())) {
-        f32 max = (f32)btkUnderAnm()->getFrameMax();
-        mBtkUnderFrame = mBtkUnderFrame - max;
+    if (!t60c::on()) {
+        f32 f = mBtkFrame + 1.0f;
+        mBtkFrame = f;
+        if (!(f < (f32)btkAnm()->getFrameMax())) {
+            f32 max = (f32)btkAnm()->getFrameMax();
+            mBtkFrame = mBtkFrame - max;
+        }
+        f = mBtkUnderFrame + 1.0f;
+        mBtkUnderFrame = f;
+        if (!(f < (f32)btkUnderAnm()->getFrameMax())) {
+            f32 max = (f32)btkUnderAnm()->getFrameMax();
+            mBtkUnderFrame = mBtkUnderFrame - max;
+        }
+    } else {  /* true 90: from the frame start (d_a_tornado_t60.h tornado_t60::frameAdvance) */
+        tornado_t60::frameAdvance(&mBtkFrame, (f32)btkAnm()->getFrameMax(), 0);
+        tornado_t60::frameAdvance(&mBtkUnderFrame, (f32)btkUnderAnm()->getFrameMax(), 1);
     }
 
     // HD: update the movement radius between the two angle stores.
