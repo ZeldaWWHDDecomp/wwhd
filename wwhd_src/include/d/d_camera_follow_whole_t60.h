@@ -30,6 +30,7 @@
 #include "true60.h"
 
 #if defined(WWHD_T60_CAM_WHOLE_IMPL)
+#include <cmath>
 #include <cstdlib>
 #include "d/d_camera_key_t60.h"
 #include "d/d_camera_run_t60.h"
@@ -258,6 +259,105 @@ struct PicLatch {
 };
 inline camera_key_t60::PerCam<PicLatch> g_pic;
 } // namespace camera_follow_whole_t60
+/* The follow camera's frame-end preview (#1038, 2026-12-11; seen in play: distant scenery shimmers at true N while the
+ * player turns the camera). The picture above takes the eye half from the previous frame's change continued (a turn that
+ * starts or changes speed shows a frame late) and half from the step's own per-step Run, whose chases from the frame
+ * start trail the frame's linear share: with the right stick held at 0.6 on the Windfall pier at N 2 the picture sat at
+ * ~47 % of the frame's turn (yaw per pass 0.0257 / 0.0292 rad, interpolation 0.0275), and the whole picture went back
+ * and forth by ~2 px every other frame. Form: on an earlier step of a follow-whole frame, after the step's per-step Run,
+ * the camera runs the frame once more as its tick30 step will: from the frame-start state at dt 1, with the frame's
+ * input (read on the first step) on the step's world. Its view is the frame's end as far as the step can know it (the
+ * camera's own turn exactly: the stick and the chases' state are the frame's). The picture's eye then takes the orbit
+ * (eye - centre as yaw, pitch and distance about the centre) k/N of the way from the previous frame end's to the
+ * preview's, about the centre the picture already takes. Everything the preview changed is put back after it: the
+ * camera object and its com block, the camera process's view, the env light's zoom, the pad's subject base and the
+ * random generator; it makes no sound requests (seFrameEdges). The logic is unchanged: the per-step Run's state stays,
+ * and the tick30 step's whole run from the frame start decides the frame end. Host memory, per camera body. N 1: never.
+ * NC WWHD_T60_CAM_PREVIEW_NEGCTRL=1 (the picture as before). */
+namespace camera_follow_whole_t60 {
+struct PreviewEnd {
+    uint32_t step; /* the step it was run on */
+    f32 eye[3], ctr[3];
+    bool valid;
+};
+inline camera_key_t60::PerCam<PreviewEnd> g_preview;
+static inline bool previewOn() {
+    static int s = -1;
+    if (s < 0) {
+        const char* e = getenv("WWHD_T60_CAM_PREVIEW_NEGCTRL");
+        s = (e && e[0] == '1') ? 0 : 1;
+    }
+    return s == 1;
+}
+constexpr uint32_t kViewOff = 0xCC, kViewSize = 0x148; /* camera_class's view: near .. the view matrices */
+constexpr uint32_t kBodyOff = 0x248;                   /* camera_class -> its dCamera_c */
+constexpr uint32_t kRndEa = 0x101FF9D4;                /* c_math.cpp cM_rnd's r0 / r1 / r2 (3 words) */
+} // namespace camera_follow_whole_t60
+/* camera_execute right after the body's Run on a step (Active, not paused) */
+extern "C" __attribute__((visibility("default"))) void wwhd_t60_cam_follow_preview(uint32_t camEa) {
+    using namespace camera_follow_whole_t60;
+    using camera_run_t60::copyFromGuest;
+    using camera_run_t60::copyToGuest;
+    if (t60::steps() <= 1 || t60::tick30() || t60::dt() == 1.0f || camera_run_t60::g_preview || !previewOn())
+        return;
+    const FollowWhole& f = g_followWhole();
+    const camera_run_t60::RunFrameStart& F = camera_run_t60::g_runFrameStart();
+    const uint32_t now = t60_step_counter();
+    const uint32_t objEa = camEa + kBodyOff;
+    if (!f.valid || !f.follow || f.switchIn || now - f.stamp >= (uint32_t)(t60::steps() - 1) || !F.valid ||
+        F.stamp != f.stamp || f.objEa != objEa)
+        return;
+    /* the step's state (put back after the preview) */
+    static uint8_t obj[camera_run_t60::kCamObjSize], com[camera_run_t60::kCamComSize], view[kViewSize];
+    copyFromGuest(obj, objEa, camera_run_t60::kCamObjSize);
+    copyFromGuest(com, f.comEa, camera_run_t60::kCamComSize);
+    copyFromGuest(view, camEa + kViewOff, kViewSize);
+    const bool zoom = F.zoomNoted, pad = F.padNoted;
+    const uint32_t zoomBits = zoom ? gabi::load<uint32_t>(F.zoomEa) : 0;
+    uint8_t padNow[camera_run_t60::kSubjectSize];
+    if (pad)
+        copyFromGuest(padNow, F.padEa + camera_run_t60::kSubjectBase, camera_run_t60::kSubjectSize);
+    uint32_t rnd[3];
+    for (int i = 0; i < 3; i++)
+        rnd[i] = gabi::load<uint32_t>(kRndEa + 4 * i);
+    /* the frame as the tick30 step will run it */
+    camera_run_t60::restoreFrameStart(gabi::at<dCamera_c>(objEa), f.comEa);
+    subject_t60::applyCarry(objEa);
+    camera_run_t60::g_previewPad.noted = false;
+    camera_run_t60::g_preview = true;
+    const float dt0 = t60_set_dt(1.0f);
+    gabi::at<dCamera_c>(objEa)->Run();
+    t60_set_dt(dt0);
+    camera_run_t60::g_preview = false;
+    /* (store's shown values: the body's eye / centre with their shake, d_camera_proc.cpp store; Run itself does not
+     * write the process's view) */
+    PreviewEnd& P = g_preview();
+    {
+        dCamera_c* b = gabi::at<dCamera_c>(objEa);
+        const f32 ev[3] = {(f32)b->mEye.x, (f32)b->mEye.y, (f32)b->mEye.z};
+        const f32 es[3] = {(f32)b->mEyeShake.x, (f32)b->mEyeShake.y, (f32)b->mEyeShake.z};
+        const f32 cv[3] = {(f32)b->mCenter.x, (f32)b->mCenter.y, (f32)b->mCenter.z};
+        const f32 cs[3] = {(f32)b->mCenterShake.x, (f32)b->mCenterShake.y, (f32)b->mCenterShake.z};
+        for (int i = 0; i < 3; i++)
+            P.eye[i] = ev[i] + es[i], P.ctr[i] = cv[i] + cs[i];
+        P.step = now;
+        P.valid = !((u32)b->mEventFlags & 1u); /* (store's other branch: no preview) */
+    }
+    /* the step's state back */
+    copyToGuest(objEa, obj, camera_run_t60::kCamObjSize);
+    copyToGuest(f.comEa, com, camera_run_t60::kCamComSize);
+    copyToGuest(camEa + kViewOff, view, kViewSize);
+    if (zoom)
+        gabi::store<uint32_t>(F.zoomEa, zoomBits);
+    if (pad)
+        copyToGuest(F.padEa + camera_run_t60::kSubjectBase, padNow, camera_run_t60::kSubjectSize);
+    if (camera_run_t60::g_previewPad.noted && !(pad && camera_run_t60::g_previewPad.ea == F.padEa))
+        copyToGuest(camera_run_t60::g_previewPad.ea + camera_run_t60::kSubjectBase, camera_run_t60::g_previewPad.pad,
+                    camera_run_t60::kSubjectSize);
+    camera_run_t60::g_previewPad.noted = false;
+    for (int i = 0; i < 3; i++)
+        gabi::store<uint32_t>(kRndEa + 4 * i, rnd[i]);
+}
 extern "C" __attribute__((visibility("default"))) void wwhd_t60_cam_follow_picture(uint32_t camEa) {
     using namespace camera_follow_whole_t60;
     if (t60::steps() <= 1)
@@ -315,16 +415,51 @@ extern "C" __attribute__((visibility("default"))) void wwhd_t60_cam_follow_pictu
         if (!(s_blendC >= 0.0f && s_blendC <= 1.0f))
             s_blendC = kPicBlendC;
     }
+    f32 pic[6];
     for (int i = 0; i < 6; i++) {
         const f32 ext = L.end[i] + share * L.dv[i];
-        *word(i) = ext + (i < 3 ? s_blend : s_blendC) * ((f32)*word(i) - ext);
+        pic[i] = ext + (i < 3 ? s_blend : s_blendC) * ((f32)*word(i) - ext);
     }
+    /* (the frame-end preview, above): the eye's orbit about the picture's centre, k/N of the way from the previous frame
+     * end's to the preview's (yaw and pitch around the vertical as the game's camera turns, the distance linearly) */
+    const PreviewEnd& P = g_preview();
+    if (P.valid && P.step == now) {
+        f32 a[3], b[3];
+        f32 la = 0.0f, lb = 0.0f;
+        for (int i = 0; i < 3; i++) {
+            a[i] = L.end[i] - L.end[3 + i], b[i] = P.eye[i] - P.ctr[i];
+            la += a[i] * a[i], lb += b[i] * b[i];
+        }
+        la = std::sqrt(la), lb = std::sqrt(lb);
+        if (la > 1e-3f && lb > 1e-3f) {
+            const f32 ya = std::atan2(a[0], a[2]), yb = std::atan2(b[0], b[2]);
+            const f32 pa = std::asin(std::fmax(-1.0f, std::fmin(1.0f, a[1] / la)));
+            const f32 pb = std::asin(std::fmax(-1.0f, std::fmin(1.0f, b[1] / lb)));
+            f32 dy = yb - ya;
+            if (dy > 3.14159265f)
+                dy -= 6.28318531f;
+            if (dy < -3.14159265f)
+                dy += 6.28318531f;
+            const f32 y = ya + share * dy, p = pa + share * (pb - pa), l = la + share * (lb - la);
+            pic[0] = pic[3] + l * std::cos(p) * std::sin(y);
+            pic[1] = pic[4] + l * std::sin(p);
+            pic[2] = pic[5] + l * std::cos(p) * std::cos(y);
+        }
+    }
+    for (int i = 0; i < 6; i++)
+        *word(i) = pic[i];
 }
 #elif defined(GABI_GAME_BUILD) && GABI_T60
 extern "C" __attribute__((weak)) void wwhd_t60_cam_tick30_start();
 static inline void t60_cam_tick30_start() {
     if (wwhd_t60_cam_tick30_start)
         wwhd_t60_cam_tick30_start();
+}
+extern "C" __attribute__((weak)) void wwhd_t60_cam_follow_preview(uint32_t camEa);
+/* camera_execute after the body's Run: the follow-whole frame's end previewed for the picture (see the impl above) */
+static inline void t60_cam_follow_preview(uint32_t camEa) {
+    if (wwhd_t60_cam_follow_preview)
+        wwhd_t60_cam_follow_preview(camEa);
 }
 extern "C" __attribute__((weak)) void wwhd_t60_cam_follow_picture(uint32_t camEa);
 /* camera_execute after store: the shown eye / centre of a follow-whole frame's earlier step (see the impl above) */
@@ -334,5 +469,6 @@ static inline void t60_cam_follow_picture(uint32_t camEa) {
 }
 #else
 static inline void t60_cam_tick30_start() {}
+static inline void t60_cam_follow_preview(uint32_t) {}
 static inline void t60_cam_follow_picture(uint32_t) {}
 #endif
