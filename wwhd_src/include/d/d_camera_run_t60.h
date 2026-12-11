@@ -147,6 +147,16 @@ struct RunFrameStart {
     uint8_t pad[0x48];
 };
 inline camera_key_t60::PerCam<RunFrameStart> g_runFrameStart;
+/* true while the follow camera's frame-end preview runs (d_camera_follow_whole_t60.h wwhd_t60_cam_follow_preview: a Run
+ * at dt 1 on an earlier step, for the picture only; everything it changes is put back) */
+inline bool g_preview = false;
+/* the pad's subject base before the preview's first subject start (the preview puts it back) */
+struct PreviewPad {
+    uint32_t ea;
+    bool noted;
+    uint8_t pad[0x48];
+};
+inline PreviewPad g_previewPad;
 inline camera_key_t60::PerCam<uint32_t> g_eventWholeFrame{0xFFFFFFFFu}; /* the frame (first-step stamp) held for the whole form */
 /* guest memory copies in 32-bit words through gabi load / store (the sizes are multiples of 4; the bytes keep the guest
  * order): no raw host access to guest memory, which the verify harness does not map (N-step spec of Run, 2026-11-18) */
@@ -202,6 +212,14 @@ static inline void noteZoom(uint32_t zoomEa) {
  * is undone too) */
 constexpr uint32_t kSubjectBase = 0x224, kSubjectSize = 0x48;
 static inline void noteSubjectStart(uint32_t padEa) {
+    if (g_preview) { /* (the preview's own write: put back after it) */
+        if (padEa != 0 && !g_previewPad.noted) {
+            g_previewPad.ea = padEa;
+            copyFromGuest(g_previewPad.pad, padEa + 0x224, 0x48);
+            g_previewPad.noted = true;
+        }
+        return;
+    }
     RunFrameStart& f = g_runFrameStart();
     if (t60::dt() == 1.0f || padEa == 0 || !f.valid || f.padNoted || t60_step_counter() - f.stamp >= (uint32_t)t60::steps())
         return;
@@ -298,6 +316,8 @@ static inline void shipRockDtEnd(float previous) { t60_set_dt(previous); }
 inline camera_key_t60::PerCam<u32> g_seFrameReq;
 /* before the request edges: true when this step takes them (req then holds the frame's requests) */
 static inline bool seFrameEdges(be<s32>* req) {
+    if (g_preview) /* the frame-end preview makes no requests (the tick30 step's run makes the frame's) */
+        return false;
     if (t60::dt() == 1.0f)
         return true;
     g_seFrameReq() |= (u32)*req;

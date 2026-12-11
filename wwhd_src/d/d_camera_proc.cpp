@@ -315,6 +315,8 @@ static BOOL camera_execute(camera_class* i_this) {
     }
     if (body->Active() && !body->Pause()) {
         cameraRun(cameraArgument(body)); /* Run */
+        if (t60::steps() > 1) /* true60 (d_camera_follow_whole_t60.h): the frame's end previewed for the picture */
+            t60_cam_follow_preview(gabi::ea(i_this));
     } else {
         cameraNotRun(cameraArgument(body)); /* NotRun */
     }
