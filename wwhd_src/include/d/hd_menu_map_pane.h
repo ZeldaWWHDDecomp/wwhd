@@ -14,7 +14,7 @@ struct hdMenuMapPanePart : hdParts_c {
     void destroy(u32 flags);
     void calc();
     void execute();
-    void dispatch();
+    void dispatch(void* info);
     void calculateOffset();
     void updateRotation();
     f32 getMapScale();

@@ -121,7 +121,9 @@ void hdMenuMapPanePart::calc() {
 void hdMenuMapPanePart::execute() { executeMenuMapState(stateMachine()); }
 
 /* 0268B86C */
-void hdMenuMapPanePart::dispatch() { gabi::call_ptr(mapPaneDelegate(this)->mDispatch.get(), this); }
+/* the original is a bare tail jump (lwz r12; lwz r0,0x9C(r12); mtctr; bctr): the draw info in r4 goes on to the
+ * delegate unchanged; called through the part's draw slot (hdDungeonMap_c::drawMapLayers), so it must be passed on */
+void hdMenuMapPanePart::dispatch(void* info) { gabi::tail_ptr<void>(mapPaneDelegate(this)->mDispatch.get(), this, info); }
 
 /* 0268B87C */
 void hdMenuMapPanePart::calculateOffset() {
