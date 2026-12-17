@@ -4822,6 +4822,11 @@ BOOL daPy_lk_c::execute() {
         lkT60Land::frameStart(this, lkT60_frameTag(), LinkPoseApi::checkHeavyStateOn(this) != 0);
     }
     lkT60Land::bodyPos(sp14x, sp14y, sp14z, lkT60_frameTag()); /* true60: a set held by the tick30 body */
+    if (t60::dt() != 1.0f && !t60::first_step() &&
+        lkT60Land::launchStep(wwhd_t60_latch_pending(lkT60Bg::entryStepKey(gabi::ea(&mCurProc)), t60_step_counter()) != 0,
+                              speed.y, gravity, lkT60_frameTag())) { /* true60 (d_a_player_landline_t60.h LAUNCH, #1072) */
+        lkT60Land::launchSet(this, LinkPoseApi::checkHeavyStateOn(this) != 0);
+    }
     /* true60 (d_a_player_stepdown_t60.h): the lift-off frame's start; the heavy-state query
      * only where the form reads it (a frame's first step at N > 1): dt 1 makes the original's calls */
     lkT60_liftOffStart(current.pos.y, speed.y, gravity, maxFallSpeed,
@@ -4880,6 +4885,7 @@ BOOL daPy_lk_c::execute() {
     if (t60::dt() != 1.0f) /* true60 (d_a_player_landhist_t60.h): the direct-hit bits as A's check */
         mAcch.m_flags = lkT60LandHist::apply(mAcch.m_flags, mAcch.m_ground_h, mAcch.m_ground_up_h,
                                              (mModeFlg & 0x10452822) != 0, lkT60_frameTag());
+    lkT60Land::stepEnd(speed.y, gravity); /* true60 (d_a_player_landline_t60.h LAUNCH, #1072): the next step's start */
     checkLavaFace(oldPos.get(), 0);
     if (mModeFlg & LinkPoseConstants::ModeFlg_SWIM) { /* ModeFlg_SWIM */
         if ((mNoResetFlg0 & daPyFlg0_UNK100) && !checkSwimFallCheck()) {

@@ -66,6 +66,10 @@ struct Rec {
     uint32_t hist0;   /* the frame-start check's GROUND_FIND / LANDING / AWAY bits */
     uint8_t pla0[0x14]; /* the frame-start ground plane (dBgS_Acch m_pla) */
     bool hist0Valid;
+    /* (#1072 LAUNCH) */
+    uint32_t endVy, endG; /* speed.y / gravity bits at the end of the frame's last step (stepEnd) */
+    uint32_t endStep;     /* that step's counter */
+    bool launch;          /* a later step's procedure entry set a new vertical motion: r.sy is A's from it */
 };
 static Rec s_rec;
 
@@ -176,6 +180,7 @@ static inline void frameStart(P* py, uint32_t tag, bool heavy /* checkHeavyState
     r.set = false;
     r.setHold = false;
     r.moved = false;
+    r.launch = false;
 }
 
 /* (2026-11-24, oq route frame 107, AUTO_JUMP landing on the Kita platform): execute's
@@ -438,7 +443,7 @@ static inline void wallSegSpeedEnd(f32& vy) {
     if (!r.wallSegOn || wallSegYOff())
         return;
     r.wallSegOn = false;
-    if (vy == r.sy)
+    if (vy == r.sy && !r.launch) /* (#1072 LAUNCH: the launch frame ends with A's speed.y) */
         vy = r.wsv;
 }
 /* after autoGroundHit (y0 / f0: current.pos.y and the Acch flags before it) */
@@ -448,6 +453,65 @@ static inline void snapNote(f32 y0, f32 y1, uint32_t f0, uint32_t f1, uint32_t t
         return;
     if (!(f0 & (uint32_t)dBgS_Acch::GROUND_HIT) && (f1 & (uint32_t)dBgS_Acch::GROUND_HIT) && y1 < y0)
         r.snapped = true;
+}
+
+/* (#1072, 2026-12-17, side hop / back jump at N 2: ZL + stick + A on flat ground). frameStart takes A's frame fall
+ * r.sy after the first step's body. A procedure entered on a LATER step of the frame (the tick30 step at N 2) can set a
+ * new vertical motion: procSideStep_init (speed.y 30 sin 0x1838 = 16.8, gravity -2.4), procBackJump_init (19, -3). The
+ * grounded frame's tick30 check (WALLSEG / WALLSEGALL with WALLSEG-Y, SNAPSEG) then put Link at the frame start + the
+ * stale fall (r.sy = 0 + the old gravity, below the floor) and gave the check that speed.y: ground hit, speed.y 0, the
+ * hop's next step took SIDE_STEP_LAND (y +0.45, the floor's rise). A's frame, whose update runs the init before its one
+ * posMove, adds the init's speed.y + gravity once: the hop's first frame rises 14.4. Form (the frame grid, as the xz
+ * place already takes the init's speed as the frame's move): when a procedure entered on this later step changed
+ * speed.y or gravity against the previous step's end, r.sy is taken again from them (posMove's dt 1 line), so the
+ * tick30 place is A's (frame start + 14.4) with A's frame-end speed.y, the same frame end as an init on the first step.
+ * NC WWHD_T60_LAUNCHSY_NEGCTRL=1; dt 1 never. */
+static inline bool launchOff() {
+#if defined(GABI_GAME_BUILD) && GABI_T60
+    static const bool nc = [] { const char* e = getenv("WWHD_T60_LAUNCHSY_NEGCTRL"); return e && e[0] == '1'; }();
+    return nc;
+#else
+    return true;
+#endif
+}
+/* every step (dt != 1), at the end of its BG check: the speed.y / gravity the next step's body starts from */
+static inline void stepEnd(f32 vy, f32 g) {
+    Rec& r = s_rec;
+    if (t60::dt() == 1.0f)
+        return;
+    std::memcpy(&r.endVy, &vy, 4);
+    std::memcpy(&r.endG, &g, 4);
+    r.endStep = t60_step_counter();
+}
+/* after the body, before posMove, on a later step: entered = a procedure was entered on this step (commonProcInit's
+ * entry stamp); returns whether r.sy has to be taken again (the caller then calls launchSet) */
+static inline bool launchStep(bool entered, f32 vy, f32 g, uint32_t tag) {
+    const Rec& r = s_rec;
+    if (t60::dt() == 1.0f || t60::first_step() || launchOff() || negctrl() || !entered || !r.valid || r.tag != tag ||
+        r.endStep + 1 != t60_step_counter())
+        return false;
+    uint32_t v, gg;
+    std::memcpy(&v, &vy, 4);
+    std::memcpy(&gg, &g, 4);
+    return v != r.endVy || gg != r.endG;
+}
+template <class P>
+static inline void launchSet(P* py, bool heavy /* checkHeavyStateOn() */) {
+    Rec& r = s_rec;
+    f32 sy;
+    if (heavy) {
+        const f32 lim = py->maxFallSpeed * 1.5f;
+        sy = gabi::fmadds(py->gravity, 2.25f, py->speed.y);
+        if (sy < lim)
+            sy = lim;
+    } else {
+        const f32 lim = py->maxFallSpeed;
+        sy = py->speed.y + py->gravity;
+        if (sy < lim)
+            sy = lim;
+    }
+    r.sy = sy;
+    r.launch = true;
 }
 
 /* after mAcch.CrrPos (pos: the checked position) */
