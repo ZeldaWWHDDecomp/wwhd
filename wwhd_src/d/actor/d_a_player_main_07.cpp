@@ -20,6 +20,7 @@
 #include "gc_api/d/d_com_inf_game.h"
 #include "port_hooks.h"
 #include "d/actor/d_a_player_t60.h"
+#include "d/t60_py.h"
 #include "d/actor/d_a_player_grabwear_t60.h"
 #include "d/actor/d_a_player_maba_t60.h"
 #include "true60.h"
@@ -5623,6 +5624,24 @@ static inline void lk07_tactWaitHeldStatus() {
     }
 }
 
+/* true60: the metronome reads TACT_INPUT and mProcVar3 before Link's next frame starts.
+ * The song lesson reads the same pair. execute clears mResetFlg0 on each step, but the judge
+ * runs only once. Keep the judged note through the rest of this frame using the executor's latch.
+ * NC WWHD_T60_TACTINPUT_NEGCTRL=1. dt 1: the original. */
+static inline bool lk07_tactInputHeld(u32 player) {
+    if (lkT60_countStep()) {
+        return false;
+    }
+#if defined(GABI_GAME_BUILD) && GABI_T60
+    static const bool nc = [] { const char* e = getenv("WWHD_T60_TACTINPUT_NEGCTRL"); return e && e[0] == '1'; }();
+    if (nc) {
+        return false;
+    }
+#endif
+    const u32 mask = daPy_py_c::daPyRFlg0_TACT_INPUT;
+    return (t60py::status_frame(player, mask) & mask) != 0;
+}
+
 /* 0243A094 */
 BOOL daPy_lk_c::procTactWait() {
     u32 self = gabi::ea(this);
@@ -5644,6 +5663,10 @@ BOOL daPy_lk_c::procTactWait() {
     if (p6 == -4) {
         dComIfGp_evmng_cutEnd(mStaffIdx);
         return TRUE;
+    }
+    const bool inputHeld = lk07_tactInputHeld(self);
+    if (inputHeld) {
+        onResetFlg0(daPyRFlg0_TACT_INPUT); /* before the match wait returns on the last note */
     }
     s16 p1 = mProcVar1;
     if (lkT60_countBranch(mCurProc, 7, p1)) {
@@ -5776,7 +5799,8 @@ BOOL daPy_lk_c::procTactWait() {
     BOOL beatSet = FALSE;
     f64 beat;
     f32 cnt;
-    if ((u32)left != (u32)(s32)mProcVar3) {
+    /* A later stick change must not replace the judged direction or restart its release timer. */
+    if (!inputHeld && (u32)left != (u32)(s32)mProcVar3) {
         f32 w = m35A8;
         const bool releaseHeld = left == 0 && lkT60_countHeld(mCurProc, 9, (s32)w); /* true60: first-step AI-timer hold */
         if ((!(w > 0.0f) && !releaseHeld) || left != 0) {
@@ -5805,7 +5829,7 @@ BOOL daPy_lk_c::procTactWait() {
             beat = Link07_tactGetBeatFramesUnrounded();
             beatSet = TRUE;
         }
-    } else if (mProcVar3 != 0) {
+    } else if (!inputHeld && mProcVar3 != 0) {
         m35A8 = 2.0f;
     }
     if (!beatSet) {
