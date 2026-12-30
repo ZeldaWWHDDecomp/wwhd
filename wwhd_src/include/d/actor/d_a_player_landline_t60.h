@@ -312,11 +312,34 @@ static inline bool waterSwimOff() {
     return true;
 #endif
 }
+/* A frame that started swimming and left the water (#1164): its frame-start "air" is the swim state, not a fall, so
+ * A's frame-start y + gravity fall is not A's frame end. Link walking out stood on the slope after an earlier step and
+ * the tick30 step put him back at the water surface, airborne over the slope: the auto jump on the next frame (true 90,
+ * Outset beach, about 70-90 units of water). No frame segment for the rest of such a frame: the steps' own checks stand,
+ * as on land. Negative control WWHD_T60_SWIMEXIT_NEGCTRL=1 (game build). */
+static inline bool swimExitOff() {
+#if defined(GABI_GAME_BUILD) && GABI_T60
+    static const bool nc = [] { const char* e = getenv("WWHD_T60_SWIMEXIT_NEGCTRL"); return e && e[0] == '1'; }();
+    return nc;
+#else
+    return true;
+#endif
+}
+struct SwimRec {
+    bool last;  /* the previous step's check ran while Link swam */
+    bool start; /* the running frame started swimming */
+};
+static SwimRec s_swim;
 static inline bool begin(uint32_t acf, cXyz& oldPos, cXyz& pos, uint32_t tag, bool swimming = true) {
     Rec& r = s_rec;
     r.on = false;
     r.airSeg = false;
     r.wallSegOn = false;
+    if (t60::first_step())
+        s_swim.start = s_swim.last || swimming;
+    s_swim.last = swimming;
+    if (t60::dt() != 1.0f && s_swim.start && !swimming && !swimExitOff())
+        r.valid = false;
     if (t60::dt() == 1.0f || negctrl() || !r.valid || r.tag != tag)
         return false;
     r.bgNote = false;
